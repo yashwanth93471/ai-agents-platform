@@ -1,581 +1,1049 @@
+<div align="center">
+
 # AI Agents Platform
 
-A modular, production-style **AI Agents Platform** that unifies two distinct
-agents behind one FastAPI backend:
+### Web Search, PDF Question Answering & Document Intelligence
 
-1. **Web Search Agent** — answers natural-language questions using live web
-   search (Tavily) plus an LLM synthesiser that grounds every answer in the
-   retrieved sources.
-2. **PDF RAG Agent** — ingests PDFs, chunks and embeds them, persists vectors
-   in FAISS, and answers questions or summarises documents using a strict
-   retrieval-augmented prompt that prevents hallucinations.
+A modular FastAPI backend combining live web search and
+retrieval-augmented generation with persistent vector storage,
+citation checks and configurable LLM providers.
 
-The codebase is structured for clarity, testability, and easy extension —
-not as tutorial code.
+![Python](https://img.shields.io/badge/Python-3776AB?style=for-the-badge&logo=python&logoColor=white)
+![FastAPI](https://img.shields.io/badge/FastAPI-009688?style=for-the-badge&logo=fastapi&logoColor=white)
+![Pydantic](https://img.shields.io/badge/Pydantic-E92063?style=for-the-badge&logo=pydantic&logoColor=white)
+![FAISS](https://img.shields.io/badge/FAISS-0467DF?style=for-the-badge)
+![Docker](https://img.shields.io/badge/Docker-2496ED?style=for-the-badge&logo=docker&logoColor=white)
+![Pytest](https://img.shields.io/badge/Pytest-0A9EDC?style=for-the-badge&logo=pytest&logoColor=white)
 
----
+**2 AI Agents · 7 REST Endpoints · 59 Test Functions**
 
-## Table of Contents
+[Getting Started](#getting-started) · [Architecture](#system-architecture) · [API Reference](#api-reference) · [Testing](#testing) · [Source Code](agent/)
 
-1. [Features](#features)
-2. [Architecture](#architecture)
-3. [Agent Workflows](#agent-workflows)
-4. [Tech Stack](#tech-stack)
-5. [Folder Structure](#folder-structure)
-6. [Setup](#setup)
-7. [Environment Variables](#environment-variables)
-8. [Running Locally](#running-locally)
-9. [Running with Docker](#running-with-docker)
-10. [API Reference](#api-reference)
-11. [Real curl Examples](#real-curl-examples)
-12. [Example Outputs](#example-outputs)
-13. [How I Tested It](#how-i-tested-it)
-14. [Testing](#testing)
-15. [Design Decisions](#design-decisions)
-16. [Tradeoffs](#tradeoffs)
-17. [Known Limitations](#known-limitations)
-18. [Future Improvements](#future-improvements)
+</div>
 
 ---
 
-## Features
+## Overview
 
-**Web Search Agent**
-- Natural-language → live web search via Tavily (advanced depth)
-- Structured `answer` / `summary` / `sources[]` response
-- Inline `[n]` citations to retrieved sources
-- Strict grounding prompt to suppress hallucinations
-- Resilient: timeouts, exponential-backoff retries, graceful empty-result handling
-- Per-IP rate limiting to protect quota
+AI Agents Platform is a Python backend that provides two complementary
+AI workflows through a single REST API.
 
-**PDF RAG Agent**
-- PDF upload with content-length pre-check, magic-header validation, and size limits
-- Two-stage extractor: `pdfplumber` → `PyPDF2` fallback
-- **Sentence-aware chunking with overlap** (sentence-boundary respecting; not embedding-similarity-based "semantic" chunking)
-- `sentence-transformers` embeddings, L2-normalised
-- **Persistent** FAISS index with JSON metadata sidecar
-- **Content-hash deduplication** — re-uploading the same PDF returns the existing `document_id`
-- Retrieval with optional `document_id` filter
-- Grounded RAG QA with refusal when context is insufficient
-- **Post-hoc citation verification** — flags invalid or low-similarity citations
-- Document summarisation via even-sample chunk selection
-- Document listing & deletion endpoints
+The **Web Search Agent** retrieves information from live web sources
+and generates answers with supporting references.
 
-**Platform**
-- Provider-agnostic LLM client (OpenAI **and** Anthropic Claude)
-- Centralised typed config (`pydantic-settings`)
-- **Lifespan startup hook** with runtime validation of API keys + disk dirs
-- **Request-ID middleware** with propagation to logs and response headers
-- **Structured JSON logging** (`LOG_FORMAT=json`) or human-readable text
-- **Expanded `/health`** with dependency checks and live stats
-- Centralised exception handling with stable `error_code` strings
-- **Lightweight per-IP rate limiting** on `/search`, `/ask`, `/upload-pdf`
-- Comprehensive unit + API tests (no real network calls required)
-- **Docker + docker-compose** for one-command local bring-up
+The **PDF RAG Agent** processes uploaded documents, generates local
+embeddings, stores them in FAISS and retrieves relevant passages
+for question answering and summarization.
+
+The project focuses on both AI application development and backend
+engineering, including request validation, dependency injection,
+persistent storage, retry handling, rate limiting and automated testing.
 
 ---
 
-## Architecture
+## Project Highlights
 
+| Capability | Implementation |
+|---|---|
+| AI agents | Web Search and PDF RAG |
+| REST API endpoints | 7 |
+| LLM providers | OpenAI and Anthropic |
+| Embedding dimensions | 384 |
+| Vector search | FAISS |
+| Default retrieval size | Top 5 passages |
+| Maximum PDF size | 25 MB by default |
+| Document deduplication | SHA-256 content hashing |
+| Citation checks | Index validation and cosine similarity |
+| Test functions | 59 across 13 test modules |
+| Deployment | Docker and Docker Compose |
+
+---
+
+## Core Features
+
+### Web Search Agent
+
+- Natural-language web search using Tavily.
+- Advanced search depth.
+- LLM-based answer generation.
+- Structured answers, summaries and source references.
+- Numbered inline citations.
+- Configurable search result limits.
+- Retry handling with exponential backoff.
+- Per-IP request rate limiting.
+
+### PDF RAG Agent
+
+- PDF upload and validation.
+- Text extraction with fallback processing.
+- Sentence-aware chunking with overlap.
+- Local embedding generation.
+- Persistent FAISS vector indexing.
+- Content-based document deduplication.
+- Document-specific question answering.
+- Document summarization.
+- Citation confidence checks.
+- Document listing and index deletion.
+
+### Backend Engineering
+
+- FastAPI REST endpoints.
+- Pydantic request and response validation.
+- Dependency injection.
+- Configurable LLM providers.
+- Centralized exception handling.
+- Request ID propagation.
+- Structured logging.
+- Startup configuration checks.
+- Health and storage status reporting.
+- Docker-based deployment.
+- Automated unit and API tests.
+
+---
+
+## System Architecture
+
+The application separates HTTP endpoints, service orchestration,
+agent logic and infrastructure components.
+
+```text
+                    Client
+                       |
+                       v
+                FastAPI Backend
+                       |
+         Validation / Request IDs
+         Rate Limits / Error Handling
+                       |
+          +------------+------------+
+          |                         |
+          v                         v
+    Search Service              RAG Service
+          |                         |
+          v                         v
+    Web Search Agent          PDF RAG Agent
+          |                         |
+    Tavily Search             PDF Processing
+          |                    Text Chunking
+          |                    Embeddings
+          |                    FAISS Retrieval
+          |                         |
+          +------------+------------+
+                       |
+                       v
+               LLM Client Layer
+              OpenAI / Anthropic
+                       |
+                       v
+          Structured API Responses
 ```
-                      ┌──────────────────────────┐
-                      │        FastAPI App        │
-                      │  RequestID │ Routes │ DI  │
-                      └────────────┬─────────────┘
-                                   │
-                ┌──────────────────┴──────────────────┐
-                │                                     │
-        ┌───────▼────────┐                  ┌─────────▼────────┐
-        │ SearchService  │                  │   RAGService     │
-        └───────┬────────┘                  └─────────┬────────┘
-                │                                     │
-        ┌───────▼────────┐         ┌──────────────────┴──────────────────┐
-        │ WebSearchAgent │         │ Ingestor → Chunker → Embedder → VS  │
-        │  Tavily client │         │ Retriever → RAGAgent → CitationVer. │
-        │  Synthesizer   │         │                       Summarizer    │
-        └───────┬────────┘         └──────────────────┬──────────────────┘
-                │                                     │
-                └─────────────────┬───────────────────┘
-                                  │
-                         ┌────────▼─────────┐
-                         │    LLM Client    │
-                         │ OpenAI/Anthropic │
-                         └──────────────────┘
-```
 
-Layers:
-- **API** — FastAPI routes, Pydantic schemas, exception handlers, DI providers, RequestID middleware, rate-limit dependencies.
-- **Services** — orchestrate one user-facing operation each.
-- **Agents** — domain logic for web search and PDF RAG.
-- **Infrastructure** — embeddings, vector store, LLM clients, citation verifier, runtime checks, utilities.
+### Architecture Layers
 
-The dependency direction is one-way: API → services → agents → infrastructure.
+| Layer | Responsibility |
+|---|---|
+| API | Request validation, routing and response serialization |
+| Services | Application workflow orchestration |
+| Agents | Web search and document intelligence |
+| Infrastructure | Embeddings, vector storage and LLM integration |
+| Utilities | Logging, citation checks and runtime validation |
+
+This separation allows individual components to be tested independently
+and external providers to be replaced without rewriting API routes.
 
 ---
 
 ## Agent Workflows
 
-### Web Search Agent
+### 1. Web Search
 
-```
-User query
-   │
-   ▼ rate-limit check (per IP)
-   ▼ SearchService.search()
-   ▼ TavilySearchClient (advanced depth, retries, timeout)
-   │  → list[SearchResult]
-   ▼ AnswerSynthesizer.synthesize()
-   │  builds [n]-numbered prompt → LLM
-   ▼ WebSearchAnswer { answer, summary, sources[] }
-```
-
-### PDF RAG Agent
-
-Ingestion pipeline:
-
-```
-upload (multipart/form-data)
-   │
-   ▼ rate-limit + content-length pre-check
-   ▼ validate_pdf_bytes  (size + magic header)
-   ▼ SHA-256 dedup       (return existing document if seen before)
-   ▼ persist_pdf         (uuid filename, sandboxed dir)
-   ▼ PDFIngestor         (pdfplumber → PyPDF2 fallback)
-   ▼ clean_pdf_text      (NFKC, hyphen joins, whitespace)
-   ▼ Chunker             (sentence-aware with overlap)
-   ▼ Embedder            (L2-normalised vectors)
-   ▼ FAISSVectorStore    (IndexFlatIP + JSON sidecar, persisted)
+```text
+User Query
+    |
+    v
+Request Validation
+    |
+    v
+Rate Limit Check
+    |
+    v
+Tavily Web Search
+    |
+    v
+Source Filtering
+    |
+    v
+Numbered Context Construction
+    |
+    v
+LLM Answer Generation
+    |
+    v
+Answer + Summary + Sources
 ```
 
-Question answering:
+The web search agent retrieves relevant web content and provides
+the language model with numbered source passages.
 
+The response includes generated text and structured source metadata
+so callers can inspect the underlying references.
+
+### 2. PDF Ingestion
+
+```text
+PDF Upload
+    |
+    v
+File Validation
+    |
+    v
+Content Hash Deduplication
+    |
+    v
+PDF Text Extraction
+    |
+    v
+Text Cleaning
+    |
+    v
+Sentence-Aware Chunking
+    |
+    v
+Local Embedding Generation
+    |
+    v
+Persistent FAISS Index
 ```
-query → Retriever.retrieve(query, document_id?) → top_k SearchHit[]
-      → RAG_QA prompt (numbered context + strict refusal rule)
-      → LLM → grounded answer
-      → CitationVerifier (parse [n], verify range + cosine similarity)
-      → response { answer, sources[], citation_check }
+
+When an identical PDF has already been indexed, the service returns
+the existing document identifier instead of repeating extraction
+and embedding generation.
+
+### 3. PDF Question Answering
+
+```text
+User Question
+    |
+    v
+Query Embedding
+    |
+    v
+FAISS Similarity Search
+    |
+    v
+Optional Document Filtering
+    |
+    v
+Top-K Context Retrieval
+    |
+    v
+LLM Answer Generation
+    |
+    v
+Citation Confidence Checks
+    |
+    v
+Answer + Sources + Citation Report
 ```
 
 ---
 
-## Tech Stack
+## Technology Stack
 
-| Layer            | Tech                                    |
-|------------------|-----------------------------------------|
-| API              | FastAPI (lifespan), Uvicorn, Pydantic v2 |
-| LLM              | OpenAI SDK, Anthropic SDK (provider-agnostic) |
-| Web search       | Tavily Python SDK                       |
-| PDF extraction   | pdfplumber (primary), PyPDF2 (fallback) |
-| Embeddings       | sentence-transformers (`all-MiniLM-L6-v2`) |
-| Vector store     | FAISS (IndexFlatIP) + JSON metadata     |
-| Resilience       | tenacity (exponential backoff), in-process rate limiter |
-| Config           | pydantic-settings + python-dotenv       |
-| Container        | Multi-stage Dockerfile, docker-compose  |
-| Tests            | pytest, FastAPI TestClient              |
+| Category | Technology |
+|---|---|
+| Language | Python |
+| Backend | FastAPI, Uvicorn |
+| Validation | Pydantic v2 |
+| Configuration | Pydantic Settings, python-dotenv |
+| LLM Integration | OpenAI SDK, Anthropic SDK |
+| Search Provider | Tavily |
+| PDF Processing | pdfplumber, PyPDF2 |
+| Embeddings | Sentence Transformers |
+| Embedding Model | all-MiniLM-L6-v2 |
+| Vector Search | FAISS |
+| Numerical Operations | NumPy |
+| Retry Handling | Tenacity |
+| Testing | pytest, pytest-mock, FastAPI TestClient |
+| Containerization | Docker, Docker Compose |
 
 ---
 
-## Folder Structure
+## Engineering Decisions
 
+### Provider-Independent LLM Integration
+
+The application uses a shared LLM client interface with separate
+provider implementations.
+
+The active provider is selected through environment configuration.
+
+This keeps provider-specific request handling separate from
+web search and document retrieval logic.
+
+Supported providers:
+
+- OpenAI
+- Anthropic
+
+### Document Deduplication
+
+Every uploaded PDF is identified using a SHA-256 hash of its contents.
+
+Before processing a new upload, the application checks whether the
+same content already exists in the vector store.
+
+A duplicate upload returns the existing document identifier.
+
+This avoids:
+
+- Repeated PDF extraction.
+- Unnecessary embedding generation.
+- Duplicate vector entries.
+- Repeated retrieval results from identical uploads.
+
+### Sentence-Aware Chunking
+
+Documents are divided into overlapping text passages while
+respecting sentence boundaries where possible.
+
+Default configuration:
+
+| Parameter | Value |
+|---|---|
+| Chunk size | 800 characters |
+| Chunk overlap | 120 characters |
+| Minimum chunk length | 80 characters |
+
+This approach balances context preservation and retrieval granularity
+without requiring an additional semantic boundary detection model.
+
+### Local Vector Embeddings
+
+The platform uses:
+
+```text
+sentence-transformers/all-MiniLM-L6-v2
 ```
-.
+
+The embedding model generates 384-dimensional, L2-normalized vectors.
+
+FAISS uses an inner-product index, which provides cosine similarity
+ranking for normalized vectors.
+
+The embedding model is loaded lazily and reused within the process.
+
+### Persistent Vector Storage
+
+The FAISS index and associated document metadata are persisted
+to disk.
+
+This allows previously indexed documents to remain available
+after application restarts.
+
+The current implementation uses local storage and a JSON metadata
+sidecar, making it suitable for local and single-instance deployments.
+
+### Citation Confidence Checks
+
+The PDF question-answering workflow includes a post-generation
+citation verification step.
+
+The verifier:
+
+1. Extracts numbered citation markers.
+2. Checks citation indices against the retrieved passages.
+3. Generates embeddings for the answer and cited passages.
+4. Calculates cosine similarity.
+5. Flags citations below the configured confidence threshold.
+
+An illustrative citation report:
+
+```json
+{
+  "cited_indices": [1, 2, 4],
+  "invalid_indices": [],
+  "low_confidence_indices": [4],
+  "similarities": {
+    "1": 0.81,
+    "2": 0.74,
+    "4": 0.21
+  }
+}
+```
+
+The default citation confidence threshold is `0.30`.
+
+These checks identify potentially unreliable citations. They do
+not independently establish factual correctness or guarantee that
+every generated statement is supported by its cited passage.
+
+### Request Tracing
+
+The API uses request ID middleware to associate requests with
+application logs.
+
+Clients can provide an `X-Request-ID` header or allow the
+application to generate one.
+
+The request identifier is returned in the response headers,
+helping correlate requests during debugging.
+
+---
+
+## Project Structure
+
+```text
+ai-agents-platform/
+│
 ├── agent/
-│   ├── embeddings/        # Sentence-transformer wrapper (singleton)
-│   ├── llm/               # Provider-agnostic LLM client + prompt templates
-│   ├── pdf_rag/           # PDF ingestion, chunking, RAG agent, summariser
-│   ├── retrieval/         # Embedder + vector-store retriever
-│   └── web_search/        # Tavily client, synthesiser, web search agent
+│   ├── embeddings/          # Local embedding generation
+│   ├── llm/                 # LLM clients and prompt templates
+│   ├── pdf_rag/             # PDF ingestion, QA and summarization
+│   ├── retrieval/           # Document retrieval
+│   └── web_search/          # Search and answer synthesis
+│
 ├── api/
-│   ├── routes/            # /search, /upload-pdf, /ask, /summarize, /health
-│   ├── middleware.py      # Request-ID middleware
-│   ├── schemas.py         # Pydantic request/response models
-│   ├── exceptions.py      # Centralised error handlers
-│   └── dependencies.py    # FastAPI DI providers + rate limiters
-├── services/              # SearchService, RAGService (orchestration)
-├── vectorstore/           # VectorStore interface + FAISS implementation
-├── utils/                 # logger, text_cleaner, pdf_utils, runtime,
-│                          # rate_limit, citation
-├── tests/                 # Unit + API tests (no network required)
-├── uploads/               # Persisted PDF uploads (gitignored, mounted in Docker)
-├── data/                  # FAISS index + metadata sidecar (gitignored, mounted in Docker)
-├── main.py                # FastAPI app factory + lifespan
-├── config.py              # Centralised typed settings
-├── Dockerfile             # Multi-stage production image
-├── docker-compose.yml     # One-command local bring-up
-├── .dockerignore
+│   ├── routes/
+│   │   ├── health.py        # Health endpoint
+│   │   ├── pdf.py           # PDF and document endpoints
+│   │   └── search.py        # Web search endpoint
+│   ├── dependencies.py      # Dependency injection
+│   ├── exceptions.py        # Error handling
+│   ├── middleware.py        # Request ID middleware
+│   └── schemas.py           # Request and response models
+│
+├── services/
+│   ├── rag_service.py       # PDF workflow orchestration
+│   └── search_service.py    # Search workflow orchestration
+│
+├── vectorstore/
+│   ├── base.py              # Vector storage interface
+│   └── faiss_store.py       # FAISS implementation
+│
+├── utils/
+│   ├── citation.py          # Citation confidence checks
+│   ├── logger.py            # Application logging
+│   ├── pdf_utils.py         # PDF validation and persistence
+│   ├── rate_limit.py        # Request rate limiting
+│   ├── runtime.py           # Startup checks
+│   └── text_cleaner.py      # Text normalization
+│
+├── tests/                   # Unit and API tests
+├── data/                    # Vector index and metadata
+├── uploads/                 # Uploaded PDFs
+├── config.py                # Application settings
+├── main.py                  # FastAPI entry point
+├── demo.py                  # Demonstration script
+├── Dockerfile
+├── docker-compose.yml
 ├── requirements.txt
-├── README.md
 ├── .env.example
-└── .gitignore
+└── README.md
 ```
 
 ---
 
-## Setup
+## Getting Started
+
+### Prerequisites
+
+- Python 3.11 recommended
+- Git
+- OpenAI or Anthropic API credentials
+- Tavily API credentials for web search
+- Docker and Docker Compose for containerized execution
+
+The embedding model runs locally. Initial model loading may
+require an internet connection to download model weights.
+
+### 1. Clone the Repository
 
 ```bash
-# 1. Clone and enter the repo
-git clone <repo-url> ai-agents-platform
+git clone https://github.com/yashwanth93471/ai-agents-platform.git
+
 cd ai-agents-platform
-
-# 2. Create a virtual environment (Python 3.10+)
-python -m venv .venv
-source .venv/bin/activate          # macOS/Linux
-.venv\Scripts\activate             # Windows PowerShell
-
-# 3. Install dependencies
-pip install -r requirements.txt
-
-# 4. Configure environment
-cp .env.example .env
-# Edit .env and add OPENAI_API_KEY (or ANTHROPIC_API_KEY) and TAVILY_API_KEY
 ```
 
----
-
-## Environment Variables
-
-See `.env.example` for the full list. The most important:
-
-| Variable                          | Purpose                                                       |
-|-----------------------------------|---------------------------------------------------------------|
-| `LLM_PROVIDER`                    | `openai` or `anthropic`                                       |
-| `LLM_MODEL`                       | Model name (e.g. `gpt-4o-mini`, `claude-sonnet-4-6`)          |
-| `OPENAI_API_KEY`                  | Required if provider is OpenAI                                |
-| `ANTHROPIC_API_KEY`               | Required if provider is Anthropic                             |
-| `TAVILY_API_KEY`                  | Required for web search                                       |
-| `EMBEDDING_MODEL`                 | Sentence-transformer model name                               |
-| `EMBEDDING_DIM`                   | Must match the model's dimension (384 for `all-MiniLM-L6-v2`) |
-| `VECTOR_STORE_DIR`                | Disk path for FAISS index + metadata                          |
-| `CHUNK_SIZE` / `CHUNK_OVERLAP`    | Chunking parameters (chars)                                   |
-| `MAX_PDF_SIZE_MB`                 | Reject uploads exceeding this size                            |
-| `LOG_FORMAT`                      | `text` (dev) or `json` (production)                           |
-| `CITATION_THRESHOLD`              | Cosine threshold below which citations are flagged            |
-| `RATE_LIMIT_*_PER_MINUTE`         | Per-IP rate limits for search / ask / upload                  |
-| `RATE_LIMIT_ENABLED`              | Master toggle for rate limiting                               |
-| `STRICT_STARTUP_CHECKS`           | Abort startup if disk dirs are not writable                   |
-
----
-
-## Running Locally
+### 2. Create a Virtual Environment
 
 ```bash
-# Development server with auto-reload
-python main.py
-
-# Or directly:
-uvicorn main:app --reload --port 8000
+python -m venv .venv
 ```
 
-Open the auto-generated API docs at `http://localhost:8000/docs`.
+**Windows PowerShell**
+
+```powershell
+.venv\Scripts\Activate.ps1
+```
+
+**Windows Command Prompt**
+
+```cmd
+.venv\Scripts\activate.bat
+```
+
+**Linux / macOS / Git Bash**
+
+```bash
+source .venv/bin/activate
+```
+
+### 3. Install Dependencies
+
+```bash
+python -m pip install -r requirements.txt
+```
+
+### 4. Configure Environment Variables
+
+Copy the example configuration.
+
+**Linux / macOS / Git Bash**
+
+```bash
+cp .env.example .env
+```
+
+**Windows PowerShell**
+
+```powershell
+Copy-Item .env.example .env
+```
+
+Update `.env` with the appropriate configuration.
+
+Example using OpenAI:
+
+```env
+LLM_PROVIDER=openai
+LLM_MODEL=gpt-4o-mini
+
+OPENAI_API_KEY=your_openai_api_key
+TAVILY_API_KEY=your_tavily_api_key
+```
+
+Alternatively, configure Anthropic:
+
+```env
+LLM_PROVIDER=anthropic
+LLM_MODEL=your_supported_anthropic_model
+
+ANTHROPIC_API_KEY=your_anthropic_api_key
+TAVILY_API_KEY=your_tavily_api_key
+```
+
+Use a model identifier supported by the configured provider
+and your account.
+
+Never commit real API keys or private environment files.
+
+### 5. Start the Application
+
+For local development:
+
+```bash
+python -m uvicorn main:app --reload --host 127.0.0.1 --port 8000
+```
+
+### 6. Explore the API
+
+| Resource | Local URL |
+|---|---|
+| Swagger UI | http://localhost:8000/docs |
+| ReDoc | http://localhost:8000/redoc |
+| Health Check | http://localhost:8000/health |
+| OpenAPI Schema | http://localhost:8000/openapi.json |
+
+Use Swagger UI to upload PDFs, execute requests and inspect
+response schemas.
 
 ---
 
 ## Running with Docker
 
-A multi-stage Dockerfile and a docker-compose file are provided. Volumes
-mount `./uploads` and `./data` so persisted PDFs and the FAISS index
-survive container restarts.
+Configure `.env` before starting the application.
 
 ```bash
-# 1. Configure .env (Docker compose loads it via env_file)
-cp .env.example .env
-
-# 2. Build & start
 docker compose up --build
+```
 
-# 3. The API is available at:
-#    http://localhost:8000/docs
-#    http://localhost:8000/health
+Run in detached mode:
 
-# 4. Tear down
+```bash
+docker compose up --build -d
+```
+
+Check the container status:
+
+```bash
+docker compose ps
+```
+
+View application logs:
+
+```bash
+docker compose logs -f
+```
+
+Stop the application:
+
+```bash
 docker compose down
 ```
 
-The image runs as a non-root user, ships JSON logs by default
-(`LOG_FORMAT=json`), and includes a Docker `HEALTHCHECK` that hits `/health`.
+The Docker Compose configuration mounts the following directories:
+
+| Directory | Purpose |
+|---|---|
+| `./uploads` | Uploaded PDF files |
+| `./data` | Persistent FAISS index and metadata |
+
+The application does not currently implement authentication.
+Run it in a trusted local environment and restrict network
+access to the published container port.
 
 ---
 
 ## API Reference
 
-### `GET /health`
-Expanded health probe — returns app metadata, dependency checks, and live
-counts of indexed documents/chunks.
+| Method | Endpoint | Description |
+|---|---|---|
+| GET | `/health` | Application checks and index statistics |
+| POST | `/search` | Search the web and generate an answer |
+| POST | `/upload-pdf` | Upload and index a PDF |
+| POST | `/ask` | Ask questions about indexed documents |
+| POST | `/summarize` | Generate a document summary |
+| GET | `/documents` | List indexed documents |
+| DELETE | `/documents/{document_id}` | Remove a document from the index |
+
+Examples below use Bash-compatible curl syntax.
+
+### GET /health
+
+Returns application metadata, startup checks and document
+index statistics.
+
+```bash
+curl http://localhost:8000/health
+```
+
+The health response includes:
+
+- Application version.
+- Environment.
+- Configured LLM provider.
+- Vector store type.
+- Dependency configuration checks.
+- Indexed document and chunk counts.
+
+Health status values:
+
+| Status | Meaning |
+|---|---|
+| `ok` | Configured checks passed |
+| `degraded` | A non-critical configuration check failed |
+| `unhealthy` | A critical storage check failed |
+
+The health endpoint uses cached startup checks when available.
+It is not a live verification of every external provider.
+
+---
+
+### POST /search
+
+Search the web and generate an answer using retrieved sources.
+
+```bash
+curl -X POST http://localhost:8000/search \
+  -H "Content-Type: application/json" \
+  -d '{
+    "query": "What is retrieval augmented generation?",
+    "max_results": 5
+  }'
+```
+
+Request parameters:
+
+| Parameter | Type | Required |
+|---|---|---|
+| `query` | String | Yes |
+| `max_results` | Integer, 1–20 | No |
+
+Response fields:
+
+- `answer`
+- `summary`
+- `sources`
+
+Each source includes a title, URL, snippet, index and
+optional relevance score.
+
+---
+
+### POST /upload-pdf
+
+Upload a text-based PDF for indexing.
+
+Replace `document.pdf` with an existing local file.
+
+```bash
+curl -X POST http://localhost:8000/upload-pdf \
+  -F "file=@document.pdf"
+```
+
+Illustrative response:
 
 ```json
 {
-  "status": "ok",
-  "app_name": "AI Agents Platform",
-  "environment": "development",
-  "version": "1.1.0",
-  "llm_provider": "openai",
-  "vector_store": "faiss",
-  "checks": [
-    { "name": "llm",          "ok": true,  "detail": "" },
-    { "name": "search",       "ok": true,  "detail": "" },
-    { "name": "vector_store", "ok": true,  "detail": "/app/data/vector_store" },
-    { "name": "uploads",      "ok": true,  "detail": "/app/uploads" }
-  ],
-  "stats": { "documents": 2, "chunks": 47 }
-}
-```
-- Returns `503` when any critical check (vector_store / uploads) fails.
-- Returns `status="degraded"` when soft checks (LLM/search keys) fail but disk is fine.
-
-### `POST /search`
-**Request**
-```json
-{ "query": "latest macbook specs", "max_results": 5 }
-```
-**Response** — `answer`, `summary`, `sources[]` with inline `[n]` citations.
-
-### `POST /upload-pdf`
-Multipart form upload. Returns `document_id`, `chunk_count`, and a
-`deduplicated` flag set to `true` when an identical PDF (by SHA-256) was
-already indexed.
-
-### `POST /ask`
-**Request**
-```json
-{ "query": "What is the main conclusion?", "document_id": "9f6c…", "top_k": 5 }
-```
-**Response** — `answer`, `sources[]`, plus a `citation_check` block:
-```json
-"citation_check": {
-  "cited_indices": [1, 2, 4],
-  "invalid_indices": [],
-  "low_confidence_indices": [4],
-  "similarities": { "1": 0.81, "2": 0.74, "4": 0.21 }
+  "document_id": "example-document-id",
+  "filename": "document.pdf",
+  "page_count": 12,
+  "chunk_count": 48,
+  "char_count": 32500,
+  "deduplicated": false,
+  "message": "PDF ingested and indexed successfully."
 }
 ```
 
-### `POST /summarize`
-```json
-{ "document_id": "9f6c…" }
-```
+Uploading identical file content again returns the existing
+document identifier with `deduplicated` set to `true`.
 
-### `GET /documents` / `DELETE /documents/{document_id}`
-List and remove indexed documents.
-
-All response bodies include an `X-Request-ID` header (echoed if you sent
-one, otherwise generated as a UUID4 hex).
+Save the returned `document_id` for subsequent requests.
 
 ---
 
-## Real curl Examples
+### POST /ask
+
+Ask a question using indexed PDF content.
+
+Replace the example document identifier with the value returned
+by the upload endpoint.
 
 ```bash
-# Health
-curl -s http://localhost:8000/health | jq
-
-# Web search
-curl -s -X POST http://localhost:8000/search \
+curl -X POST http://localhost:8000/ask \
   -H "Content-Type: application/json" \
-  -d '{"query": "what was announced at the latest Apple event"}' | jq
-
-# Upload a PDF
-curl -s -X POST http://localhost:8000/upload-pdf \
-  -F "file=@./samples/whitepaper.pdf" | jq
-
-# Ask, scoped to a single document
-curl -s -X POST http://localhost:8000/ask \
-  -H "Content-Type: application/json" \
-  -d '{"query": "What does section 3.2 conclude?", "document_id": "9f6c…", "top_k": 5}' | jq
-
-# Summarise
-curl -s -X POST http://localhost:8000/summarize \
-  -H "Content-Type: application/json" \
-  -d '{"document_id": "9f6c…"}' | jq
-
-# Custom request ID for tracing across logs
-curl -s -X POST http://localhost:8000/search \
-  -H "Content-Type: application/json" \
-  -H "X-Request-ID: my-trace-id-123" \
-  -d '{"query": "testing tracing"}' | jq
+  -d '{
+    "query": "What are the main conclusions of this document?",
+    "document_id": "example-document-id",
+    "top_k": 5
+  }'
 ```
+
+| Parameter | Type | Required |
+|---|---|---|
+| `query` | String | Yes |
+| `document_id` | String | No |
+| `top_k` | Integer, 1–20 | No |
+
+Omit `document_id` to search across the indexed collection.
+
+The response includes:
+
+- Generated answer.
+- Whether retrieved context was used.
+- Retrieved source passages.
+- Citation confidence report.
 
 ---
 
-## Example Outputs
+### POST /summarize
 
-> _Illustrative shapes — exact text depends on the live LLM/search response._
+Generate a summary of an indexed document.
 
-**Search**
-```
-Q: Who founded OpenAI and when?
-A: OpenAI was founded in December 2015 by Sam Altman, Elon Musk, Greg Brockman,
-   Ilya Sutskever, John Schulman, and Wojciech Zaremba [1][2].
-
-Sources:
-  [1] https://en.wikipedia.org/wiki/OpenAI
-  [2] https://openai.com/our-structure
+```bash
+curl -X POST http://localhost:8000/summarize \
+  -H "Content-Type: application/json" \
+  -d '{
+    "document_id": "example-document-id"
+  }'
 ```
 
-**RAG**
-```
-Q: What does section 3.2 propose?
-A: Section 3.2 proposes a two-stage retrieval pipeline that first prunes
-   candidates by BM25 then re-ranks with a cross-encoder [2][4].
-
-Sources:
-  [1] doc:8 (score=0.81) "...two-stage retrieval pipeline..."
-  [2] doc:9 (score=0.78) "...cross-encoder re-ranker..."
-
-Citation check:
-  cited=[2,4], invalid=[], low_confidence=[]
-```
+The summarization workflow selects passages from the indexed
+document and generates a condensed response.
 
 ---
 
-## How I Tested It
+### GET /documents
 
-For an interview review, here is exactly what I exercise locally before
-submitting:
+List currently indexed documents.
 
-1. **Static checks** — `pytest -v` (33 tests, no network required).
-2. **Boot the app** — `python main.py`, verify the startup banner shows
-   `check_ok` lines for `llm`, `search`, `vector_store`, `uploads`.
-3. **Health probe** — `curl :8000/health` and confirm `status: "ok"` plus
-   non-zero `stats` after a few uploads.
-4. **Web search** — three queries: a recent news topic, a factual
-   recall question, and a deliberately obscure query (verify graceful
-   "no relevant results" path).
-5. **PDF ingestion** —
-   - Upload a normal whitepaper (~10 pages); confirm `chunk_count > 0`.
-   - Upload it again; confirm `deduplicated: true` and same `document_id`.
-   - Upload a renamed-text-file-as-`.pdf`; confirm 400 + `invalid_pdf` error code.
-   - Upload an oversized file via `Content-Length` header; confirm 413 before the body is buffered.
-6. **RAG QA** —
-   - Ask a question whose answer is in the doc; confirm citations land in valid range and `low_confidence_indices` is empty.
-   - Ask an off-topic question; confirm the refusal response.
-   - Ask while filtering by `document_id`; confirm sources only come from that doc.
-7. **Summarise** — confirm sections (`Overview` / `Key points` / `Conclusion`).
-8. **Tracing** — send `X-Request-ID: trace-foo` and grep server logs for
-   `rid=trace-foo`.
-9. **Rate limit** — drop `RATE_LIMIT_SEARCH_PER_MINUTE=3` and confirm the
-   4th call returns `429` with a `Retry-After` header.
-10. **Persistence** — restart the server; confirm previously uploaded
-    documents are still listed at `/documents` and answerable via `/ask`.
+```bash
+curl http://localhost:8000/documents
+```
+
+Each document record includes its identifier, filename and
+indexed chunk count.
+
+### DELETE /documents/{document_id}
+
+Removes the specified document's chunks from the vector index.
+
+The response reports the document identifier and number
+of removed chunks.
+
+This operation removes indexed content; it should not be
+treated as guaranteed deletion of the original uploaded file.
+
+---
+
+## Configuration
+
+Configuration is managed through [config.py](config.py)
+and environment variables.
+
+### LLM Configuration
+
+| Variable | Default |
+|---|---|
+| `LLM_PROVIDER` | `openai` |
+| `LLM_MODEL` | `gpt-4o-mini` |
+| `LLM_TEMPERATURE` | `0.1` |
+| `LLM_MAX_TOKENS` | `1024` |
+| `LLM_REQUEST_TIMEOUT` | `60` |
+
+### Retrieval Configuration
+
+| Variable | Default |
+|---|---|
+| `EMBEDDING_MODEL` | `sentence-transformers/all-MiniLM-L6-v2` |
+| `EMBEDDING_DIM` | `384` |
+| `EMBEDDING_BATCH_SIZE` | `32` |
+| `VECTOR_STORE` | `faiss` |
+| `VECTOR_TOP_K` | `5` |
+| `CHUNK_SIZE` | `800` |
+| `CHUNK_OVERLAP` | `120` |
+| `MIN_CHUNK_CHARS` | `80` |
+| `CITATION_THRESHOLD` | `0.30` |
+
+### Application Configuration
+
+| Variable | Default |
+|---|---|
+| `MAX_PDF_SIZE_MB` | `25` |
+| `RATE_LIMIT_ENABLED` | `true` |
+| `RATE_LIMIT_SEARCH_PER_MINUTE` | `60` |
+| `RATE_LIMIT_ASK_PER_MINUTE` | `60` |
+| `RATE_LIMIT_UPLOAD_PER_MINUTE` | `10` |
+| `LOG_FORMAT` | `text` |
+| `STRICT_STARTUP_CHECKS` | `true` |
+
+The `/ask` and `/summarize` endpoints share the same
+rate-limiter instance.
+
+Changing the embedding model requires a matching vector
+dimension and a compatible rebuilt index.
 
 ---
 
 ## Testing
 
+The repository contains **59 test functions across 13 test modules**.
+
+The test suite uses fake LLM, embedding and search implementations
+to exercise application behavior without depending on live
+external API responses.
+
+FastAPI dependency overrides allow API routes to be tested
+with controlled service implementations.
+
+### Run All Tests
+
 ```bash
-pytest -v
+python -m pytest -v
 ```
 
-Tests do not hit any real external service:
-- `FakeEmbedder` produces deterministic vectors without downloading a model.
-- `FakeLLMClient` returns a parseable response.
-- `FakeSearchClient` injects synthetic search results.
-- A temporary directory is used for the FAISS index and uploads.
+### Collect Tests
 
-Coverage areas:
-- `tests/test_text_cleaner.py` — normalisation, hyphen joining, snippet truncation
-- `tests/test_chunker.py` — chunking, overlap, hard splits, indices
-- `tests/test_pdf_utils.py` — magic header, size limits, persistence
-- `tests/test_vector_store.py` — add, search, document filter, delete, persistence round-trip
-- `tests/test_retriever.py` — empty query, top-k, document filter
-- `tests/test_web_search_agent.py` — empty query, no-results, prompt parsing, fallback
-- `tests/test_rag_agent.py` — empty query, grounded answer, refusal, summarisation
-- `tests/test_citation.py` — invalid indices, low-confidence flagging, dedup
-- `tests/test_rate_limit.py` — limit enforcement, X-Forwarded-For, per-IP isolation
-- `tests/test_runtime.py` — startup checks, strict-disk abort, soft warnings on missing keys
-- `tests/test_dedup.py` — duplicate uploads return existing document_id
-- `tests/test_health.py` — expanded `/health` shape, request-ID propagation
-- `tests/test_api.py` — `/search`, `/upload-pdf` validation, `/ask`, `/documents`, request-ID header
+```bash
+python -m pytest --collect-only -q
+```
 
----
+### Run API Tests
 
-## Design Decisions
+```bash
+python -m pytest tests/test_api.py -v
+```
 
-- **Provider-agnostic LLM layer.** A small `LLMClient` interface lets us swap
-  OpenAI ↔ Anthropic without touching agents. The factory honours
-  `LLM_PROVIDER`, raising a clear error if the matching API key is missing.
-- **Singletons via `lru_cache`.** Embedders, vector stores, and LLM clients
-  are expensive to construct, so they are cached per-process. Tests use
-  `app.dependency_overrides` to inject fakes without touching the cache.
-- **Lifespan over `on_event`.** Startup runtime checks are run inside an
-  `@asynccontextmanager` `lifespan` so we follow the modern FastAPI pattern
-  and stash check results on `app.state` for the `/health` endpoint.
-- **Request-ID propagation.** A `ContextVar` carries the active request ID
-  to every logger inside the request scope. The middleware echoes it on the
-  response header so clients can correlate logs without server-side changes.
-- **Sentence-aware chunking.** The chunker walks sentences and packs them
-  into character windows with sentence-boundary overlap. This is *not*
-  embedding-similarity-based "semantic" chunking — but it preserves
-  meaning without the cost of a tokeniser or boundary-detection model.
-- **L2-normalised embeddings + IndexFlatIP.** With normalised vectors, inner
-  product equals cosine similarity, so we avoid a separate normalisation
-  pass at search time.
-- **Strict grounding prompts + citation verification.** Both prompts force
-  the LLM to cite numbered context and refuse when evidence is insufficient.
-  Post-hoc, the citation verifier parses `[n]` markers, validates ranges,
-  and computes cosine similarity between the answer and each cited chunk —
-  flagging invalid or low-confidence citations in the response.
-- **Content-hash dedup.** A SHA-256 of the upload bytes is stored on every
-  chunk. Re-uploads short-circuit before parsing/embedding and return the
-  existing `document_id`, saving compute and avoiding duplicate retrieval hits.
-- **Centralised exception handlers.** Domain errors (`InvalidPDFError`,
-  `LLMError`, `SearchClientError`) map deterministically to HTTP status
-  codes with stable `error_code` strings.
-- **In-process rate limiter.** A simple sliding-window per-IP limiter
-  protects the Tavily and LLM quotas. Disabled by default in tests.
+### Run Citation Tests
+
+```bash
+python -m pytest tests/test_citation.py -v
+```
+
+### Run Document Deduplication Tests
+
+```bash
+python -m pytest tests/test_dedup.py -v
+```
+
+### Test Suite Breakdown
+
+| Test Module | Test Functions |
+|---|---:|
+| [API Endpoints](tests/test_api.py) | 8 |
+| [Text Chunking](tests/test_chunker.py) | 5 |
+| [Citation Checks](tests/test_citation.py) | 5 |
+| [Document Deduplication](tests/test_dedup.py) | 2 |
+| [Health Checks](tests/test_health.py) | 3 |
+| [PDF Utilities](tests/test_pdf_utils.py) | 4 |
+| [RAG Agent](tests/test_rag_agent.py) | 5 |
+| [Rate Limiting](tests/test_rate_limit.py) | 4 |
+| [Document Retrieval](tests/test_retriever.py) | 3 |
+| [Runtime Validation](tests/test_runtime.py) | 5 |
+| [Text Cleaning](tests/test_text_cleaner.py) | 5 |
+| [Vector Storage](tests/test_vector_store.py) | 5 |
+| [Web Search Agent](tests/test_web_search_agent.py) | 5 |
+| **Total** | **59** |
+
+The tests cover application behavior, validation and component
+integration. They do not independently establish the factual
+accuracy of live LLM-generated answers.
 
 ---
 
-## Tradeoffs
+## Reliability and Observability
 
-- **Flat FAISS index.** Great recall, zero tuning, but `O(N)` per query.
-  Fine up to ~10⁵ vectors. For larger corpora switch to `IndexIVFFlat` or
-  `IndexHNSWFlat`; the `VectorStore` interface accommodates this.
-- **JSON sidecar instead of a real DB.** Easy to inspect, not safe under
-  concurrent writes. Production would use SQLite or Postgres for chunk
-  metadata behind the same `VectorStore` interface.
-- **Process-local singletons + in-process rate limiter.** Sufficient for a
-  single replica. Horizontal scaling would require externalising both
-  (Redis, shared vector store).
-- **No reranker.** The retriever returns raw cosine top-k. A cross-encoder
-  reranker would improve answer quality at modest latency cost.
-- **Synchronous embedding.** Embedding runs on the request thread. For
-  large PDFs it should move to a background worker (Celery / RQ / Dramatiq).
-- **Citation verification is best-effort.** It uses the same embedding
-  space as retrieval; a learned NLI model would catch more subtle
-  ungrounded claims.
+| Feature | Purpose |
+|---|---|
+| Exponential backoff | Retries transient search failures |
+| Request IDs | Correlates requests with logs |
+| Rate limiting | Reduces excessive API consumption |
+| Structured logging | Supports application debugging |
+| Startup validation | Checks configuration and storage |
+| Health endpoint | Reports application configuration and index statistics |
+| Content deduplication | Avoids repeated document processing |
+| Citation checks | Flags invalid and low-similarity references |
+| Centralized exceptions | Provides consistent error responses |
+
+### Request ID Example
+
+```bash
+curl -X POST http://localhost:8000/search \
+  -H "Content-Type: application/json" \
+  -H "X-Request-ID: example-request-001" \
+  -d '{"query": "How does vector similarity search work?"}'
+```
+
+The request identifier is propagated to the response header
+and application logging context.
+
+---
+
+## Design Trade-offs
+
+### FAISS Flat Index
+
+The current implementation uses an exact inner-product search
+index over normalized vectors.
+
+This simplifies configuration and retrieval behavior for
+smaller document collections, but search cost grows with
+the number of indexed vectors.
+
+### Local Metadata Persistence
+
+JSON metadata keeps the storage implementation lightweight
+and easy to inspect.
+
+A transactional database would be more appropriate for
+concurrent writes and distributed deployments.
+
+### Synchronous Document Processing
+
+PDF extraction and embedding generation occur during the
+upload workflow.
+
+Larger documents can increase request latency. Background
+workers would improve responsiveness for heavier workloads.
+
+### In-Process Rate Limiting
+
+The current rate limiter is suitable for a single application
+process.
+
+A shared rate-limiting backend would be required for consistent
+enforcement across multiple replicas.
+
+### Citation Similarity
+
+Embedding similarity provides a lightweight signal for
+potentially unrelated citations, but it does not establish
+logical entailment or factual correctness.
 
 ---
 
 ## Known Limitations
 
-- **No authentication.** Anyone with network access to the API can use it.
-  Suitable only for local / private-network deployments. Add API keys or
-  OAuth before exposing publicly.
-- **CORS is `*` by default** — fine for local dev, dangerous in production.
-- **Scanned PDFs (image-only) are rejected** with a generic error. No OCR
-  fallback.
-- **Encrypted PDFs** are not supported; we surface a parse error rather
-  than prompting for a password.
-- **Sentence splitter is English-biased** — non-Latin languages will
-  chunk less cleanly.
-- **In-process rate limit** is per-replica and uses client IP only;
-  spoofable behind a reverse proxy that doesn't rewrite headers.
-- **No virus scanning** of uploaded PDFs.
+- Authentication and user-level document isolation are not implemented.
+- The application is intended for local or restricted environments.
+- CORS configuration should be restricted before public deployment.
+- Scanned PDFs require an OCR pipeline that is not currently included.
+- Encrypted PDFs are not supported.
+- Document indexing is synchronous.
+- Vector storage and rate limiting are process-local.
+- Retrieval does not currently include a reranking stage.
+- Generated answers may contain inaccuracies.
+- External model providers receive questions and relevant context.
+- Web search requests are sent to Tavily.
+
+Do not upload confidential documents without appropriate
+authorization and data handling safeguards.
 
 ---
 
 ## Future Improvements
 
-- Cross-encoder reranking (`bge-reranker`) before LLM synthesis.
-- Background ingestion via task queue + status polling.
-- Streaming LLM responses (`/search/stream`, `/ask/stream`).
-- Per-document namespaces in FAISS for true isolation.
-- Optional Chroma backend behind the same `VectorStore` interface.
-- Query rewriting / multi-query retrieval for ambiguous questions.
-- Authentication, stronger rate limiting (Redis-backed), and request
-  tracing via OpenTelemetry.
-- Hierarchical (map-reduce) summarisation for long documents.
-- NLI-based citation verification in addition to embedding similarity.
-- Prometheus metrics endpoint.
+- [ ] Authentication and user-level document isolation.
+- [ ] Background PDF ingestion.
+- [ ] Streaming LLM responses.
+- [ ] Hybrid keyword and vector retrieval.
+- [ ] Cross-encoder reranking.
+- [ ] Redis-backed rate limiting.
+- [ ] Incremental document management.
+- [ ] Automated retrieval quality evaluation.
+- [ ] Answer faithfulness evaluation.
+- [ ] OCR support for scanned documents.
+- [ ] CI workflows for automated testing.
+- [ ] Improved application metrics and tracing.
+
+These are potential extensions rather than currently
+implemented features.
+
+---
+
+## Source Code Guide
+
+| Component | Responsibility |
+|---|---|
+| [Application Entry Point](main.py) | FastAPI initialization and lifespan |
+| [Configuration](config.py) | Typed application settings |
+| [API Routes](api/routes/) | REST endpoint implementations |
+| [Request Schemas](api/schemas.py) | Request and response validation |
+| [RAG Service](services/rag_service.py) | Document processing and orchestration |
+| [Search Service](services/search_service.py) | Web search orchestration |
+| [PDF RAG](agent/pdf_rag/) | Document ingestion and question answering |
+| [Web Search](agent/web_search/) | Search provider and answer synthesis |
+| [LLM Clients](agent/llm/) | Provider implementations |
+| [Embeddings](agent/embeddings/) | Local embedding generation |
+| [Vector Store](vectorstore/) | FAISS indexing and persistence |
+| [Citation Checks](utils/citation.py) | Citation confidence reporting |
+| [Tests](tests/) | Unit and API test suite |
+
+---
+
+## Author
+
+**Yashwanth Sai Buddi**
+
+Python Backend & Full Stack Developer
+
+[GitHub](https://github.com/yashwanth93471) · [LinkedIn](https://www.linkedin.com/in/yashwanth-buddi/) · [Portfolio](https://cyber-yash-code-main.vercel.app/)
+
+---
+
+<div align="center">
+
+**Python · FastAPI · AI Agents · Retrieval-Augmented Generation**
+
+</div>
